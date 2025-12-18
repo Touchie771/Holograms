@@ -1,0 +1,6 @@
+name: Holograms
+version: '1.0.0'
+main: me.touchie771.holograms.Holograms
+api-version: '1.21'
+authors: [ Touchie771 ]
+description: .
