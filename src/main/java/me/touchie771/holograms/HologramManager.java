@@ -2,8 +2,14 @@ package me.touchie771.holograms;
 
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.TextDisplay;
 
 import java.util.ArrayList;
@@ -31,9 +37,9 @@ public class HologramManager {
         nextId = loaded.nextId();
 
         for (HologramEntry entry : loaded.entries()) {
-            TextDisplay display = spawn(entry.location(), entry.text());
+            Display display = spawn(entry.type(), entry.location(), entry.data());
             if (display != null) {
-                holograms.put(entry.id(), new ManagedHologram(display, entry.text()));
+                holograms.put(entry.id(), new ManagedHologram(entry.type(), display, entry.data()));
             }
         }
     }
@@ -42,11 +48,20 @@ public class HologramManager {
         storage.save(nextId, snapshot());
     }
 
-    public int create(Player player, String text) {
+    public int createText(Player player, String text) {
         Location spawnLocation = player.getLocation().clone().add(0.0, 0.8, 0.0);
-        TextDisplay hologram = spawn(spawnLocation, text);
+        Display hologram = spawn(HologramType.TEXT, spawnLocation, text);
         int id = nextId++;
-        holograms.put(id, new ManagedHologram(hologram, text));
+        holograms.put(id, new ManagedHologram(HologramType.TEXT, hologram, text));
+        return id;
+    }
+
+    public int createBlock(Player player, Material material) {
+        Location spawnLocation = player.getLocation().clone().add(0.0, 0.8, 0.0);
+        HologramType type = material.isBlock() ? HologramType.BLOCK : HologramType.ITEM;
+        Display hologram = spawn(type, spawnLocation, material.name());
+        int id = nextId++;
+        holograms.put(id, new ManagedHologram(type, hologram, material.name()));
         return id;
     }
 
@@ -61,13 +76,55 @@ public class HologramManager {
         return true;
     }
 
-    public boolean edit(int id, String text) {
+    public boolean editText(int id, String text) {
         ManagedHologram hologram = getValid(id).orElse(null);
         if (hologram == null) {
             return false;
         }
-        hologram.display.text(MINI_MESSAGE.deserialize(text));
-        hologram.text = text;
+
+        if (hologram.type != HologramType.TEXT) {
+            return false;
+        }
+
+        ((TextDisplay) hologram.display).text(MINI_MESSAGE.deserialize(text));
+        hologram.data = text;
+        return true;
+    }
+
+    public boolean editBlock(int id, Material material) {
+        ManagedHologram hologram = getValid(id).orElse(null);
+        if (hologram == null) {
+            return false;
+        }
+
+        if (hologram.type != HologramType.BLOCK && hologram.type != HologramType.ITEM) {
+            return false;
+        }
+
+        HologramType newType = material.isBlock() ? HologramType.BLOCK : HologramType.ITEM;
+
+        if (hologram.type == newType) {
+            if (newType == HologramType.BLOCK) {
+                BlockData data = material.createBlockData();
+                ((BlockDisplay) hologram.display).setBlock(data);
+            } else {
+                ((ItemDisplay) hologram.display).setItemStack(new ItemStack(material));
+            }
+            hologram.data = material.name();
+            return true;
+        }
+
+        Location location = hologram.display.getLocation();
+        if (hologram.display.isValid()) {
+            hologram.display.remove();
+        }
+        Display newDisplay = spawn(newType, location, material.name());
+        if (newDisplay == null) {
+            return false;
+        }
+        hologram.type = newType;
+        hologram.display = newDisplay;
+        hologram.data = material.name();
         return true;
     }
 
@@ -85,6 +142,14 @@ public class HologramManager {
         return getValid(id).map(h -> h.display.getLocation());
     }
 
+    public Optional<HologramType> getType(int id) {
+        return getValid(id).map(h -> h.type);
+    }
+
+    public List<Integer> getIds() {
+        return new ArrayList<>(new TreeMap<>(holograms).keySet());
+    }
+
     public List<HologramEntry> list() {
         Map<Integer, ManagedHologram> sorted = new TreeMap<>(holograms);
         List<HologramEntry> result = new ArrayList<>(sorted.size());
@@ -95,7 +160,7 @@ public class HologramManager {
                 holograms.remove(id);
                 continue;
             }
-            result.add(new HologramEntry(id, hologram.display.getLocation(), hologram.text));
+            result.add(new HologramEntry(id, hologram.type, hologram.display.getLocation(), hologram.data));
         }
         return result;
     }
@@ -108,7 +173,7 @@ public class HologramManager {
             if (hologram == null || !hologram.display.isValid()) {
                 continue;
             }
-            entries.add(new HologramEntry(id, hologram.display.getLocation(), hologram.text));
+            entries.add(new HologramEntry(id, hologram.type, hologram.display.getLocation(), hologram.data));
         }
         return entries;
     }
@@ -126,34 +191,64 @@ public class HologramManager {
     }
 
     private static final class ManagedHologram {
-        private final TextDisplay display;
-        private String text;
+        private HologramType type;
+        private Display display;
+        private String data;
 
-        private ManagedHologram(TextDisplay display, String text) {
+        private ManagedHologram(HologramType type, Display display, String data) {
+            this.type = type;
             this.display = display;
-            this.text = text;
+            this.data = data;
         }
     }
 
-    private TextDisplay spawn(Location location, String text) {
+    private Display spawn(HologramType type, Location location, String data) {
         if (location.getWorld() == null) {
             return null;
         }
 
-        TextDisplay hologram = (TextDisplay) location.getWorld().spawnEntity(location, EntityType.TEXT_DISPLAY);
-        hologram.text(MINI_MESSAGE.deserialize(text));
-        hologram.setBillboard(org.bukkit.entity.Display.Billboard.CENTER);
-        hologram.setAlignment(TextDisplay.TextAlignment.CENTER);
-        hologram.setLineWidth(200);
-        hologram.setTextOpacity((byte) 255);
-        hologram.setDefaultBackground(false);
-        hologram.setShadowed(false);
-        hologram.setSeeThrough(false);
-        hologram.setViewRange(0.6f);
+        if (type == HologramType.BLOCK || type == HologramType.ITEM) {
+            Material material;
+            try {
+                material = Material.valueOf(data.toUpperCase());
+            } catch (IllegalArgumentException ex) {
+                material = Material.STONE;
+            }
 
-        hologram.setGravity(false);
-        hologram.setInvulnerable(true);
-        hologram.setPersistent(true);
-        return hologram;
+            if (type == HologramType.BLOCK) {
+                if (!material.isBlock()) {
+                    material = Material.STONE;
+                }
+
+                BlockDisplay display = (BlockDisplay) location.getWorld().spawnEntity(location, EntityType.BLOCK_DISPLAY);
+                display.setBlock(material.createBlockData());
+                configureDisplay(display);
+                return display;
+            }
+
+            ItemDisplay display = (ItemDisplay) location.getWorld().spawnEntity(location, EntityType.ITEM_DISPLAY);
+            display.setItemStack(new ItemStack(material));
+            configureDisplay(display);
+            return display;
+        }
+
+        TextDisplay display = (TextDisplay) location.getWorld().spawnEntity(location, EntityType.TEXT_DISPLAY);
+        display.text(MINI_MESSAGE.deserialize(data));
+        display.setAlignment(TextDisplay.TextAlignment.CENTER);
+        display.setLineWidth(200);
+        display.setTextOpacity((byte) 255);
+        display.setDefaultBackground(false);
+        display.setShadowed(false);
+        display.setSeeThrough(false);
+        configureDisplay(display);
+        return display;
+    }
+
+    private static void configureDisplay(Display display) {
+        display.setBillboard(org.bukkit.entity.Display.Billboard.CENTER);
+        display.setViewRange(0.6f);
+        display.setGravity(false);
+        display.setInvulnerable(true);
+        display.setPersistent(true);
     }
 }

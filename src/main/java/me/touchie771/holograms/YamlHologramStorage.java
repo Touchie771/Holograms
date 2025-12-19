@@ -67,9 +67,28 @@ public class YamlHologramStorage {
             float yaw = (float) holo.getDouble("yaw", 0.0);
             float pitch = (float) holo.getDouble("pitch", 0.0);
 
-            String text = holo.getString("text", "");
             Location location = new Location(world, x, y, z, yaw, pitch);
-            entries.add(new HologramEntry(id, location, text));
+
+            HologramType type;
+            String rawType = holo.getString("type");
+            if (rawType == null) {
+                type = HologramType.TEXT;
+            } else {
+                try {
+                    type = HologramType.valueOf(rawType.toUpperCase());
+                } catch (IllegalArgumentException ex) {
+                    type = HologramType.TEXT;
+                }
+            }
+
+            String data;
+            if (type == HologramType.BLOCK || type == HologramType.ITEM) {
+                data = holo.getString("material", "STONE");
+            } else {
+                data = holo.getString("text", "");
+            }
+
+            entries.add(new HologramEntry(id, type, location, data));
             nextId = Math.max(nextId, id + 1);
         }
 
@@ -104,7 +123,15 @@ public class YamlHologramStorage {
             config.set(path + ".z", l.getZ());
             config.set(path + ".yaw", l.getYaw());
             config.set(path + ".pitch", l.getPitch());
-            config.set(path + ".text", entry.text());
+
+            config.set(path + ".type", entry.type().name());
+            if (entry.type() == HologramType.BLOCK || entry.type() == HologramType.ITEM) {
+                config.set(path + ".material", entry.data());
+                config.set(path + ".text", null);
+            } else {
+                config.set(path + ".text", entry.data());
+                config.set(path + ".material", null);
+            }
         }
         return config;
     }
